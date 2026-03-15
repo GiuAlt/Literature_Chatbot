@@ -1,125 +1,87 @@
-# Literature & AFM Data Chatbot
+# Literature Chatbot
 
-RAG-based chatbot that answers questions grounded in **your own paper library**
-and can interpret your **AFM / rheology experimental data** in that context.
+A personalised chatbot that answers questions grounded in your own literature library, using Retrieval-Augmented Generation (RAG) with Ollama (local LLM runtime), Mistral (language model), ChromaDB and sentence-transformers.
+
+Built with the help of [Claude](https://claude.ai) (Anthropic).
+
+---
+
+## How it works
+
+```
+PDFs → Kaggle (embedding) → chroma_db (local) → chatbot
+```
+
+1. PDFs are embedded on Kaggle (free GPU) using `sentence-transformers`
+2. The resulting `chunks_meta.json` + `embeddings.npy` are downloaded
+3. `build_db.py` builds a local ChromaDB from those files
+4. `chatbot2.py` runs locally using Ollama + Mistral — no internet needed
 
 ---
 
 ## Setup (one time)
 
+### 1. Install dependencies
 ```bash
-# 1. Clone / copy this folder, then:
 pip install -r requirements.txt
-
-# 2. Set your Anthropic API key
-export ANTHROPIC_API_KEY="sk-ant-..."
-
-# 3. Drop your PDFs into the papers/ folder
-mkdir papers
-cp ~/Zotero/storage/**/*.pdf papers/   # or drag-and-drop manually
-
-# 4. Ingest all papers (this runs locally, embeds everything into chroma_db/)
-python ingest.py
 ```
 
-The ingest step is **incremental** — re-run it whenever you add new papers.
-It skips chunks already in the database.
-
----
-
-## Usage
-
-### Interactive CLI
+### 2. Install Ollama and download Mistral
+Download Ollama from [ollama.com](https://ollama.com), then:
 ```bash
-python chatbot.py
+ollama pull mistral
 ```
 
-Commands inside the chat:
-- Just type your question and press Enter
-- `load path/to/data.csv` — attach a CSV for the next question
-- `reset` — clear conversation history
+### 3. Embed your PDFs on Kaggle
+- Go to [kaggle.com](https://kaggle.com) → New Notebook
+- Set accelerator to **GPU P100**
+- Upload your PDFs via **+ Add data**
+- Run the cells in `colab_ingest.ipynb` in order
+- Download `chunks_meta.json` and `embeddings.npy` from the Output panel
+
+### 4. Build the local database
+Put `chunks_meta.json` and `embeddings.npy` in this folder, then:
+```bash
+python build_db.py
+```
+
+### 5. Start the chatbot
+Make sure Ollama is running, then:
+```bash
+python chatbot2.py
+```
+
+---
+
+## Adding more papers
+
+1. Add new PDFs on Kaggle and re-run the notebook
+2. Download the new `chunks_meta.json` and `embeddings.npy`
+3. Rebuild the database:
+```bash
+rm -rf chroma_db/
+python build_db.py
+```
+
+---
+
+## Commands inside the chat
 - `quit` — exit
-
-### Programmatic (from your existing pipeline)
-
-```python
-from chatbot import ask, LitChat
-import pandas as pd
-
-# Single question
-response = ask("What E modulus values are typical for MCF-7 cells under AFM indentation?")
-print(response)
-
-# With your AFM data attached
-df = pd.read_csv("afm_results.csv")
-response = ask(
-    query="How do these E modulus values compare to literature? "
-          "What does the contact time suggest about viscoelastic recovery?",
-    data=df,
-    experiment_type="afm_compression",
-    data_label="CytD-treated vs untreated HeLa",
-    verbose=True,
-)
-print(response)
-
-# Multi-turn conversation
-chat = LitChat()
-chat.ask("Summarise what my library says about power-law rheology in cancer cells.")
-chat.ask("How does ROCK inhibition affect these parameters?")
-chat.ask("Here are my results — does this fit the expected pattern?", data=df)
-```
+- `reset` — clear conversation history
+- `load <path>` — attach a CSV file for the next question
 
 ---
 
-## Folder structure
+## File structure
 
 ```
-lit_chatbot/
-├── papers/          ← drop your PDFs here
-├── afm_data/        ← optional: put your CSV exports here
-├── chroma_db/       ← auto-created vector database (don't touch)
-├── config.py        ← settings (chunk size, model, paths)
-├── ingest.py        ← PDF → chunks → embeddings → ChromaDB
-├── data_formatter.py← DataFrame/CSV → structured text summary
-├── chatbot.py       ← RAG retrieval + Claude API
-└── requirements.txt
+Literature_Chatbot/
+├── chatbot2.py          ← main chatbot (RAG + Ollama)
+├── ingest2.py           ← local ingestion (requires enough RAM)
+├── build_db.py          ← builds ChromaDB from Kaggle output files
+├── data_formatter.py    ← formats experimental data for the prompt
+├── config.py            ← settings (paths, chunk size, embedding model)
+├── colab_ingest.ipynb   ← Kaggle/Colab notebook for embedding
+├── requirements.txt
+└── .gitignore
 ```
-
----
-
-## Adapting data_formatter.py to your pipeline
-
-Open `data_formatter.py` and edit `_format_afm_compression()` to match
-your actual column names. For example, if your JPK pipeline outputs:
-
-```python
-df.columns = ["sample_id", "youngs_modulus", "tau_recovery", "group"]
-```
-
-Just rename the columns referenced in the formatter, or add a rename step:
-
-```python
-df = df.rename(columns={"youngs_modulus": "E_modulus_Pa", "group": "condition"})
-```
-
----
-
-## Retrieval quality tips
-
-- **More papers = better answers.** Even 50–100 papers dramatically improves coverage.
-- If answers miss relevant context, increase `TOP_K_RESULTS` in `config.py` (try 8–10).
-- The `allenai-specter` embedding model is trained on scientific abstracts and works
-  well for biophysics queries. Switch to `all-MiniLM-L6-v2` if you need faster ingest.
-- For very long papers (>50 pages), consider reducing `CHUNK_SIZE` to 600 for finer retrieval.
-
----
-
-## Cost estimate (Claude API)
-
-| Usage | Approx. cost |
-|---|---|
-| 1 question with 6 chunks retrieved | ~$0.003 |
-| 50 questions/day | ~$0.15/day |
-| Full thesis writing session (2h) | < $1 |
-
-Embeddings are **free** — they run locally via sentence-transformers.
